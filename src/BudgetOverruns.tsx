@@ -9,10 +9,12 @@ const boundary = {
   within_allowance: "在每日容許值內",
 };
 
-export function BudgetOverruns({ analysis, coverage, days }: {
+export function BudgetOverruns({ analysis, coverage, days, selected, onInspect }: {
   analysis: ReturnType<typeof budgetOverruns>;
   coverage: number;
   days: number;
+  selected?: string;
+  onInspect?: (start: string) => void;
 }) {
   const { periods, totalExcessScaled } = analysis;
   return (
@@ -32,6 +34,10 @@ export function BudgetOverruns({ analysis, coverage, days }: {
                 </div>
                 <p>{period.days} 天 · {numbers.format(period.errors)} 筆失敗／{numbers.format(period.requests)} 筆請求</p>
                 <small>前方 {boundary[period.before]} · 後方 {boundary[period.after]}</small>
+                {onInspect && <button type="button" className="inspect-overrun" aria-controls="route-budget"
+                  aria-pressed={selected === period.start}
+                  aria-label={`查這段路由 ${period.start}${period.start === period.end ? "" : ` 至 ${period.end}`}`}
+                  onClick={() => onInspect(period.start)}>查這段路由</button>}
               </li>
             ))}
           </ol>

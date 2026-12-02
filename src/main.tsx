@@ -22,6 +22,8 @@ function Dashboard() {
   const [burnThreshold, setBurnThreshold] = useState(2);
   const [endDate, setEndDate] = useState<string | null>(null);
   const [error, setError] = useState("");
+  const [selectedOverrun, setSelectedOverrun] = useState<string>();
+  const routeTitle = useRef<HTMLHeadingElement>(null);
   const request = useRef(0);
   const field = useId();
   const reportDate = endDate ?? rows.at(-1)!.date;
@@ -30,6 +32,12 @@ function Dashboard() {
   const overruns = budgetOverruns(report.series, target);
   const burn = compareBurnRates(rows, target, burnThreshold, reportDate);
   const routeBudget = routes ? attributeBudget(routes, report.series, target) : null;
+  const focusedPeriod = overruns.periods.find(period => period.start === selectedOverrun);
+  const routeOverrun = routes && focusedPeriod ? {
+    start: focusedPeriod.start,
+    end: focusedPeriod.end,
+    analysis: attributeBudget(routes, report.series.filter(({ date }) => date >= focusedPeriod.start && date <= focusedPeriod.end), target),
+  } : undefined;
   const dailyRate = (count: number, total: number) =>
     total ? (count / total) * 100 : 0;
   const threshold = (10000 - target) / 100;
@@ -47,11 +55,17 @@ function Dashboard() {
 
   function showDataset(text: string, name: string) {
     setDataset(parseDataset(text));
+    setSelectedOverrun(undefined);
     setSource(name);
     setError("");
   }
+  function inspectOverrun(start?: string) {
+    setSelectedOverrun(start);
+    routeTitle.current?.focus();
+  }
+
   function downloadReport() {
-    const json = serializeReport({ endDate: reportDate, days, targetBps: target, burnThreshold, comparison, overruns, burn, routeBudget });
+    const json = serializeReport({ endDate: reportDate, days, targetBps: target, burnThreshold, comparison, overruns, burn, routeBudget, routeOverrun });
     const url = URL.createObjectURL(new Blob([json], { type: "application/json" }));
     const link = document.createElement("a");
     link.href = url;
@@ -76,7 +90,7 @@ function Dashboard() {
         <div className="controls">
           <label>
             觀測區間
-            <select value={days} onChange={(e) => setDays(+e.target.value)}>
+            <select value={days} onChange={(e) => { setDays(+e.target.value); setSelectedOverrun(undefined); }}>
               {[7, 14, 30].map((n) => (
                 <option key={n} value={n}>
                   {n} 天
@@ -86,7 +100,7 @@ function Dashboard() {
           </label>
           <label>
             可用率目標
-            <select value={target} onChange={(e) => setTarget(+e.target.value)}>
+            <select value={target} onChange={(e) => { setTarget(+e.target.value); setSelectedOverrun(undefined); }}>
               {[9900, 9950, 9990, 9995].map((n) => (
                 <option key={n} value={n}>
                   {n / 100}%
@@ -99,11 +113,14 @@ function Dashboard() {
               截止日（UTC）
               <input type="date" min="0001-01-01" max="9999-12-31" value={reportDate}
                 onChange={(event) => {
-                  if (event.currentTarget.validity.valid) setEndDate(event.currentTarget.value || null);
+                  if (event.currentTarget.validity.valid) {
+                    setEndDate(event.currentTarget.value || null);
+                    setSelectedOverrun(undefined);
+                  }
                 }} />
             </label>
             {endDate !== null && (
-              <button type="button" onClick={() => setEndDate(null)}>回到最新資料日</button>
+              <button type="button" onClick={() => { setEndDate(null); setSelectedOverrun(undefined); }}>回到最新資料日</button>
             )}
           </div>
         </div>
@@ -192,10 +209,13 @@ function Dashboard() {
           </table>
         </details>
       </section>
-      <BudgetOverruns analysis={overruns} coverage={report.coverage} days={days} />
+      <BudgetOverruns analysis={overruns} coverage={report.coverage} days={days}
+        selected={routeOverrun?.start} onInspect={routes ? inspectOverrun : undefined} />
       <BudgetBurn report={burn}
         multiplier={burnThreshold} setMultiplier={setBurnThreshold} />
-      {routeBudget && <RouteBudget analysis={routeBudget} coverage={report.coverage} days={days} />}
+      {routeBudget && <RouteBudget analysis={routeOverrun?.analysis ?? routeBudget}
+        coverage={focusedPeriod?.days ?? report.coverage} days={focusedPeriod?.days ?? days}
+        period={routeOverrun} titleRef={routeTitle} onReset={() => inspectOverrun()} />}
       <PeriodComparison comparison={comparison} />
       <section className="imports">
         <div>

@@ -9,6 +9,11 @@ type ReportInput = {
   overruns: ReturnType<typeof budgetOverruns>;
   burn: ReturnType<typeof compareBurnRates>;
   routeBudget: ReturnType<typeof attributeBudget> | null;
+  routeOverrun?: {
+    start: string;
+    end: string;
+    analysis: ReturnType<typeof attributeBudget>;
+  };
 };
 
 export function serializeReport(input: ReportInput) {

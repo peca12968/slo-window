@@ -230,3 +230,47 @@ test("downloads the current route report with exact budget counts and explicit m
   await expect(route).toHaveCount(0);
   expect(await readReport()).toMatchObject({routeBudget: null, comparison: {current: {requests: 50, errors: 1, coverage: 1}}});
 });
+
+test("opens the exact overrun dates in the route table and hands off both scopes", async ({page}) => {
+  await page.setViewportSize({width: 360, height: 780});
+  await page.goto("/");
+  const list = page.getByRole("region", {name: "錯誤預算超額區段"});
+  const routes = page.getByRole("region", {name: "路由錯誤預算"});
+  await expect(list.getByRole("button", {name: /查這段路由/})).toHaveCount(0);
+  await page.getByRole("button", {name: "載入路由示範"}).click();
+  await page.getByLabel("觀測區間").selectOption("7");
+  const inspect = list.getByRole("button", {name: "查這段路由 2026-05-04", exact: true});
+  await inspect.click();
+  await expect(inspect).toHaveAttribute("aria-pressed", "true");
+  await expect(routes.getByRole("heading")).toBeFocused();
+  await expect(routes).toContainText("超額區段 · 2026-05-04（UTC）");
+  await expect(routes.getByRole("status")).toHaveText("超額 3.9 筆 · 餘額 1.3 筆 · 淨超額 2.6 筆");
+  await expect(routes.getByRole("row").filter({hasText: "POST /checkout"})).toContainText("5／1,100");
+  await expect(list).toContainText("合計超額 3.1 筆");
+
+  const pending = page.waitForEvent("download");
+  await page.getByRole("button", {name: "下載報表 JSON"}).click();
+  const file = await pending;
+  const report = JSON.parse(readFileSync((await file.path())!, "utf8"));
+  expect(report.routeBudget.netScaled).toBe("10000");
+  expect(report.routeOverrun).toMatchObject({
+    start: "2026-05-04", end: "2026-05-04",
+    analysis: {netScaled: "26000", routes: [{route: "POST /checkout", requests: 1100}, {}, {}]},
+  });
+  expect(report.overruns.periods.find((period: {start: string}) => period.start === report.routeOverrun.start).excessScaled)
+    .toBe(report.routeOverrun.analysis.netScaled);
+
+  await routes.getByRole("button", {name: "回到整期路由"}).click();
+  await expect(inspect).toHaveAttribute("aria-pressed", "false");
+  await expect(routes.getByRole("status")).toContainText("淨超額 1 筆");
+  await inspect.click();
+  await page.getByLabel("可用率目標").selectOption("9995");
+  await expect(routes.getByRole("button", {name: "回到整期路由"})).toHaveCount(0);
+  const multiDay = list.getByRole("button", {name: "查這段路由 2026-05-04 至 2026-05-07"});
+  await multiDay.click();
+  await expect(routes).toContainText("2026-05-04 至 2026-05-07（UTC）");
+  await expect(routes.getByRole("row").filter({hasText: "POST /checkout"})).toContainText("16／4,000");
+  await page.getByLabel("截止日（UTC）").fill("2026-05-06");
+  await expect(routes.getByRole("button", {name: "回到整期路由"})).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
+});

@@ -1,3 +1,4 @@
+import type { Ref } from "react";
 import type { attributeBudget } from "./metrics";
 import { formatBudgetAmount } from "./budget-format";
 
@@ -8,15 +9,22 @@ function balance(value: bigint) {
   return value > 0n ? `超額 ${formatBudgetAmount(value)} 筆` : `餘額 ${formatBudgetAmount(-value)} 筆`;
 }
 
-export function RouteBudget({ analysis, coverage, days }: {
+export function RouteBudget({ analysis, coverage, days, period, titleRef, onReset }: {
   analysis: ReturnType<typeof attributeBudget>;
   coverage: number;
   days: number;
+  period?: { start: string; end: string };
+  titleRef?: Ref<HTMLHeadingElement>;
+  onReset: () => void;
 }) {
   const { routes, excessScaled, unusedScaled, netScaled } = analysis;
   return (
-    <section className="panel comparison route-budget" aria-labelledby="route-budget-title">
-      <h2 id="route-budget-title">路由錯誤預算</h2>
+    <section id="route-budget" className="panel comparison route-budget" aria-labelledby="route-budget-title">
+      <h2 id="route-budget-title" ref={titleRef} tabIndex={-1}>路由錯誤預算</h2>
+      {period && <div className="route-scope">
+        <p>超額區段 · {period.start}{period.start !== period.end && ` 至 ${period.end}`}（UTC）</p>
+        <button type="button" onClick={onReset}>回到整期路由</button>
+      </div>}
       {coverage < days && <p>觀測 {coverage}/{days} 天，路由分項按已觀測資料計算。</p>}
       {coverage > 0 ? (
         <>
