@@ -9,6 +9,7 @@ import sample from "./sample.csv?raw";
 import sampleUrl from "./sample.csv?url";
 import routeSample from "./sample-routes.csv?raw";
 import routeSampleUrl from "./sample-routes.csv?url";
+import { serializeReport } from "./report";
 import "./style.css";
 
 const format = new Intl.NumberFormat("zh-TW");
@@ -26,6 +27,9 @@ function Dashboard() {
   const reportDate = endDate ?? rows.at(-1)!.date;
   const comparison = comparePeriods(rows, days, target, reportDate);
   const report = comparison.current;
+  const overruns = budgetOverruns(report.series, target);
+  const burn = compareBurnRates(rows, target, burnThreshold, reportDate);
+  const routeBudget = routes ? attributeBudget(routes, report.series, target) : null;
   const dailyRate = (count: number, total: number) =>
     total ? (count / total) * 100 : 0;
   const threshold = (10000 - target) / 100;
@@ -46,6 +50,16 @@ function Dashboard() {
     setSource(name);
     setError("");
   }
+  function downloadReport() {
+    const json = serializeReport({ endDate: reportDate, days, targetBps: target, burnThreshold, comparison, overruns, burn, routeBudget });
+    const url = URL.createObjectURL(new Blob([json], { type: "application/json" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "slo-window-" + reportDate + ".json";
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
+  }
+
   return (
     <main>
       <header>
@@ -178,10 +192,10 @@ function Dashboard() {
           </table>
         </details>
       </section>
-      <BudgetOverruns analysis={budgetOverruns(report.series, target)} coverage={report.coverage} days={days} />
-      <BudgetBurn report={compareBurnRates(rows, target, burnThreshold, reportDate)}
+      <BudgetOverruns analysis={overruns} coverage={report.coverage} days={days} />
+      <BudgetBurn report={burn}
         multiplier={burnThreshold} setMultiplier={setBurnThreshold} />
-      {routes && <RouteBudget analysis={attributeBudget(routes, report.series, target)} coverage={report.coverage} days={days} />}
+      {routeBudget && <RouteBudget analysis={routeBudget} coverage={report.coverage} days={days} />}
       <PeriodComparison comparison={comparison} />
       <section className="imports">
         <div>
@@ -198,6 +212,7 @@ function Dashboard() {
               showDataset(routeSample, "結帳服務 · 路由示範");
             }}>載入路由示範</button>
             <a href={routeSampleUrl} download="sample-routes.csv">下載路由 CSV</a>
+            <button type="button" onClick={downloadReport}>下載報表 JSON</button>
           </div>
         </div>
         <div>

@@ -183,3 +183,50 @@ test("attributes net error budget to routes and preserves the report through an 
   await expect(route).toHaveCount(0);
   await expect(totals).toContainText("共 100 筆請求");
 });
+
+test("downloads the current route report with exact budget counts and explicit missing observations", async ({page}) => {
+  await page.setViewportSize({width: 360, height: 850});
+  await page.goto("/");
+  await page.getByLabel("觀測區間").selectOption("7");
+  await page.getByLabel("可用率目標").selectOption("9995");
+  const upload = page.getByLabel("選擇 CSV 檔案");
+  const routeCsv = "date,route,requests,errors\n2026-05-07,GET /catalog,4000,0\n2026-05-07,POST /checkout,1000,5\n2026-05-08,GET /idle,0,0";
+  await upload.setInputFiles({name: "private-filename.csv", mimeType: "text/csv", buffer: Buffer.from(routeCsv)});
+  const route = page.getByRole("region", {name: "路由錯誤預算"});
+  await expect(route.getByRole("status")).toHaveText("超額 4.5 筆 · 餘額 2 筆 · 淨超額 2.5 筆");
+  await page.getByLabel("消耗門檻").selectOption("4");
+
+  async function readReport() {
+    const download = page.waitForEvent("download");
+    await page.getByRole("button", {name: "下載報表 JSON"}).click();
+    const file = await download;
+    expect(file.suggestedFilename()).toBe("slo-window-2026-05-08.json");
+    const text = readFileSync((await file.path())!, "utf8");
+    expect(text).not.toContain("private-filename.csv");
+    return JSON.parse(text);
+  }
+
+  const snapshot = await readReport();
+  expect(snapshot).toMatchObject({
+    schemaVersion: 1, budgetUnitsPerRequest: 10000, endDate: "2026-05-08", days: 7, targetBps: 9995, burnThreshold: 4,
+    comparison: {current: {requests: 5000, errors: 5, coverage: 2, within: null}, previous: {coverage: 0}, difference: null},
+    overruns: {totalExcessScaled: "25000"}, burn: {status: "unknown"},
+    routeBudget: {excessScaled: "45000", unusedScaled: "20000", netScaled: "25000", routes: [
+      {route: "POST /checkout", excessScaled: "45000"},
+      {route: "GET /idle", excessScaled: "0"},
+      {route: "GET /catalog", excessScaled: "-20000"},
+    ]},
+  });
+  expect(snapshot.comparison.current.series.slice(-3)).toEqual([
+    {date: "2026-05-06", sample: null},
+    {date: "2026-05-07", sample: {date: "2026-05-07", requests: 5000, errors: 5}},
+    {date: "2026-05-08", sample: {date: "2026-05-08", requests: 0, errors: 0}},
+  ]);
+
+  await upload.setInputFiles({name: "wrong.csv", mimeType: "text/csv", buffer: Buffer.from("bad header")});
+  await expect(page.getByRole("alert")).toBeVisible();
+  expect(await readReport()).toEqual(snapshot);
+  await upload.setInputFiles({name: "daily.csv", mimeType: "text/csv", buffer: Buffer.from("date,requests,errors\n2026-05-08,50,1")});
+  await expect(route).toHaveCount(0);
+  expect(await readReport()).toMatchObject({routeBudget: null, comparison: {current: {requests: 50, errors: 1, coverage: 1}}});
+});

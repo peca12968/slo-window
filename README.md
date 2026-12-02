@@ -68,6 +68,10 @@ date,requests,errors
 
 各路由用同一個時間區間與目標，依實際失敗數減去容許失敗數排序。以 `BigInt` 保存萬分之一筆的差額，讓超額減餘額與整體預算精確相符。數值反映各路由占用的錯誤預算，方便從優先路由開始查日誌。[路由 CSV](src/sample-routes.csv) · [可重跑的比較結果](examples/route-budget.json) · [匯入與計算測試](src/route-budget.test.ts)
 
+### 保存當前報表
+
+按「下載報表 JSON」可交接當前的 UTC 截止日、SLO 目標、兩個區間的逐日觀測、超額區段、短期與長期消耗，以及可用的路由分項。缺少觀測以 null 記錄，實際觀測到零請求仍保留為 0。精確的錯誤預算差額以萬分之一筆請求為單位，JSON 用字串保留這些整數。匯出的資料不含匯入檔名。
+
 ## 指標怎麼算
 
 想從逐筆日誌開始展示，可將兩份有重疊的輪替日誌轉成 CSV 再匯入本頁。逐行統計時有 7 筆請求與 3 筆 5xx，可用率為 57.143%。用 CLI 的 `--dedupe` 依請求 ID 去重後，得到 5 筆請求與 2 筆 5xx，可用率為 60.000%，5 月 3 日仍標示缺資料。GitHub Actions 從固定提交建置 CLI，用兩份日誌實際產生這兩個 CSV，再由 Playwright 依序匯入並核對畫面。[日誌與重現步驟](https://github.com/peca12968/slo-window/tree/main/modules/access-log-rollup)
