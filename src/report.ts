@@ -1,4 +1,4 @@
-import type { attributeBudget, budgetOverruns, compareBurnRates, comparePeriods } from "./metrics";
+import type { ReconciledDay, attributeBudget, budgetOverruns, compareBurnRates, comparePeriods } from "./metrics";
 
 type ReportInput = {
   endDate: string;
@@ -9,6 +9,7 @@ type ReportInput = {
   overruns: ReturnType<typeof budgetOverruns>;
   burn: ReturnType<typeof compareBurnRates>;
   routeBudget: ReturnType<typeof attributeBudget> | null;
+  routeReconciliation?: ReconciledDay[];
   routeOverrun?: {
     start: string;
     end: string;

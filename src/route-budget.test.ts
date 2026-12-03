@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { attributeBudget, budgetExcess, parseCsv, parseDataset, summarize } from "./metrics";
+import { attributeBudget, budgetExcess, parseCsv, parseDataset, reconcileRouteTotals, summarize } from "./metrics";
 import sample from "./sample-routes.csv?raw";
 import fixture from "../examples/route-budget.json?raw";
 
@@ -57,5 +57,35 @@ test("reproduces the site examples from the same route CSV loaded by the dashboa
     const analysis = attributeBudget(data.routes!, window.series, targetBps);
     const actual = { coverage: window.coverage, requests: window.requests, errors: window.errors, ...analysis };
     expect(JSON.parse(JSON.stringify(actual, (_, value) => typeof value === "bigint" ? String(value) : value))).toEqual(expected);
+  }
+});
+
+test("daily totals separate omitted routes and preserve the exact budget at each scope", () => {
+  const data = dataset("2026-05-01,未對到路由,1000,3\n2026-05-03,/idle,0,0");
+  const totals = parseCsv("date,requests,errors\n2026-05-01,1300,5\n2026-05-02,200,1\n2026-05-03,0,0");
+  const daily = reconcileRouteTotals(data.rows, totals);
+  expect(daily[0].remainder).toEqual({ date: "2026-05-01", requests: 300, errors: 2 });
+  expect(daily[1].matched).toBeNull();
+  expect(daily[2].matched?.requests).toBe(0);
+  const window = summarize(daily.map(day => day.total), 3, 9990, "2026-05-03");
+  const report = attributeBudget(data.routes!, window.series, 9990, daily);
+  expect(report.routes[0].route).toBe("未對到路由");
+  expect(report.unattributed).toEqual({ requests: 500, errors: 3, excessScaled: 25_000n });
+  expect(report.netScaled).toBe(budgetExcess(window.requests, window.errors, 9990));
+  const short = attributeBudget(data.routes!, window.series.slice(1, 2), 9990, daily);
+  expect(short.routes).toEqual([]);
+  expect(short.unattributed).toEqual({ requests: 200, errors: 1, excessScaled: 8000n });
+  expect(short.netScaled).toBe(8000n);
+});
+
+test("reconciliation rejects extra route days and impossible request, success or error subtotals", () => {
+  const data = dataset("2026-05-01,/api,100,10");
+  for (const [rows, message] of [
+    ["2026-05-02,120,12", /每日總數缺少路由日期 2026-05-01/],
+    ["2026-05-01,99,10", /2026-05-01 的路由請求、成功或失敗數超過/],
+    ["2026-05-01,120,9", /2026-05-01 的路由請求、成功或失敗數超過/],
+    ["2026-05-01,105,16", /2026-05-01 的路由請求、成功或失敗數超過/],
+  ] as const) {
+    expect(() => reconcileRouteTotals(data.rows, parseCsv("date,requests,errors\n" + rows))).toThrow(message);
   }
 });

@@ -1,5 +1,10 @@
 export type Sample = { date: string; requests: number; errors: number };
 type RouteSample = Sample & { route: string };
+export type ReconciledDay = {
+  total: Sample;
+  matched: Sample | null;
+  remainder: Sample;
+};
 type WindowDay = { date: string; sample?: Sample };
 type Boundary = "window_edge" | "missing" | "zero_traffic" | "within_allowance";
 type BurnState = "missing" | "zero_traffic" | "at_or_above" | "below";
@@ -114,7 +119,23 @@ export function parseDataset(text: string) {
   return readCsv(text, true);
 }
 
-export function attributeBudget(rows: RouteSample[], series: WindowDay[], targetBps: number) {
+export function reconcileRouteTotals(routeDaily: Sample[], totals: Sample[]): ReconciledDay[] {
+  const byDate = new Map(routeDaily.map(row => [row.date, row]));
+  const referenceDates = new Set(totals.map(row => row.date));
+  for (const date of byDate.keys()) {
+    if (!referenceDates.has(date)) throw Error(`每日總數缺少路由日期 ${date}`);
+  }
+  return totals.map(total => {
+    const matched = byDate.get(total.date) ?? null;
+    const requests = total.requests - (matched?.requests ?? 0);
+    const errors = total.errors - (matched?.errors ?? 0);
+    if (requests < 0 || errors < 0 || errors > requests)
+      throw Error(`${total.date} 的路由請求、成功或失敗數超過每日總數`);
+    return { total, matched, remainder: { date: total.date, requests, errors } };
+  });
+}
+
+export function attributeBudget(rows: RouteSample[], series: WindowDay[], targetBps: number, reconciliation?: ReconciledDay[]) {
   const dates = new Set(series.map(day => day.date));
   const totals = new Map<string, { route: string; requests: number; errors: number }>();
   for (const row of rows) {
@@ -128,13 +149,21 @@ export function attributeBudget(rows: RouteSample[], series: WindowDay[], target
     ...route, excessScaled: budgetExcess(route.requests, route.errors, targetBps),
   })).sort((a, b) => a.excessScaled === b.excessScaled ? a.route.localeCompare(b.route, "en")
     : a.excessScaled > b.excessScaled ? -1 : 1);
+  const remainder = { requests: 0, errors: 0 };
+  for (const { remainder: row } of reconciliation ?? []) {
+    if (!dates.has(row.date)) continue;
+    remainder.requests += row.requests;
+    remainder.errors += row.errors;
+  }
+  const unattributed = reconciliation ? { ...remainder, excessScaled: budgetExcess(remainder.requests, remainder.errors, targetBps) } : undefined;
   let excessScaled = 0n;
   let unusedScaled = 0n;
-  for (const route of routes) {
-    if (route.excessScaled > 0n) excessScaled += route.excessScaled;
-    else unusedScaled -= route.excessScaled;
+  for (const item of unattributed ? [...routes, unattributed] : routes) {
+    if (item.excessScaled > 0n) excessScaled += item.excessScaled;
+    else unusedScaled -= item.excessScaled;
   }
-  return { routes, excessScaled, unusedScaled, netScaled: excessScaled - unusedScaled };
+  return { routes, excessScaled, unusedScaled, netScaled: excessScaled - unusedScaled,
+    ...(unattributed ? { unattributed } : {}) };
 }
 
 function summarizeWindow(

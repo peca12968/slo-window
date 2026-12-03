@@ -1,22 +1,35 @@
 import React, { useId, useRef, useState } from "react";
+import type { ChangeEvent } from "react";
 import { createRoot } from "react-dom/client";
-import { attributeBudget, budgetExcess, budgetOverruns, parseDataset, comparePeriods, compareBurnRates } from "./metrics";
+import { attributeBudget, budgetExcess, budgetOverruns, parseDataset, parseCsv, reconcileRouteTotals, comparePeriods, compareBurnRates } from "./metrics";
 import { PeriodComparison } from "./PeriodComparison";
 import { BudgetOverruns } from "./BudgetOverruns";
 import { BudgetBurn } from "./BudgetBurn";
 import { RouteBudget } from "./RouteBudget";
+import { RouteReconciliation } from "./RouteReconciliation";
 import sample from "./sample.csv?raw";
 import sampleUrl from "./sample.csv?url";
 import routeSample from "./sample-routes.csv?raw";
 import routeSampleUrl from "./sample-routes.csv?url";
+import dailySample from "./sample-route-totals.csv?raw";
+import dailySampleUrl from "./sample-route-totals.csv?url";
 import { serializeReport } from "./report";
 import "./style.css";
 
 const format = new Intl.NumberFormat("zh-TW");
+const openReconciliation = new URLSearchParams(location.search).get("mode") === "reconcile";
+
+function readDataset(text: string, daily?: string) {
+  const data = parseDataset(text);
+  return { ...data, reconciliation: daily ? reconcileRouteTotals(data.rows, parseCsv(daily)) : null };
+}
+
 function Dashboard() {
-  const [dataset, setDataset] = useState(() => parseDataset(sample));
-  const { rows, routes } = dataset;
-  const [source, setSource] = useState("結帳服務 · 示範資料");
+  const [dataset, setDataset] = useState(() =>
+    openReconciliation ? readDataset(routeSample, dailySample) : readDataset(sample));
+  const { routes, reconciliation } = dataset;
+  const rows = reconciliation?.map(day => day.total) ?? dataset.rows;
+  const [source, setSource] = useState(openReconciliation ? "結帳服務 · 對帳示範" : "結帳服務 · 示範資料");
   const [days, setDays] = useState(14);
   const [target, setTarget] = useState(9990);
   const [burnThreshold, setBurnThreshold] = useState(2);
@@ -26,17 +39,21 @@ function Dashboard() {
   const routeTitle = useRef<HTMLHeadingElement>(null);
   const request = useRef(0);
   const field = useId();
+  const referenceField = useId();
   const reportDate = endDate ?? rows.at(-1)!.date;
   const comparison = comparePeriods(rows, days, target, reportDate);
   const report = comparison.current;
   const overruns = budgetOverruns(report.series, target);
   const burn = compareBurnRates(rows, target, burnThreshold, reportDate);
-  const routeBudget = routes ? attributeBudget(routes, report.series, target) : null;
+  const routeReconciliation = reconciliation?.filter(({ total }) =>
+    total.date >= report.series[0].date && total.date <= reportDate);
+  const routeBudget = routes ? attributeBudget(routes, report.series, target, routeReconciliation) : null;
   const focusedPeriod = overruns.periods.find(period => period.start === selectedOverrun);
   const routeOverrun = routes && focusedPeriod ? {
     start: focusedPeriod.start,
     end: focusedPeriod.end,
-    analysis: attributeBudget(routes, report.series.filter(({ date }) => date >= focusedPeriod.start && date <= focusedPeriod.end), target),
+    analysis: attributeBudget(routes, report.series.filter(({ date }) => date >= focusedPeriod.start && date <= focusedPeriod.end),
+      target, routeReconciliation),
   } : undefined;
   const dailyRate = (count: number, total: number) =>
     total ? (count / total) * 100 : 0;
@@ -53,19 +70,48 @@ function Dashboard() {
     ? "資料不足，結論待確認"
     : report.within === null ? "無請求" : report.within ? "已達標" : "未達標";
 
-  function showDataset(text: string, name: string) {
-    setDataset(parseDataset(text));
+  function showDataset(text: string, name: string, daily?: string) {
+    setDataset(readDataset(text, daily));
     setSelectedOverrun(undefined);
     setSource(name);
     setError("");
   }
+  function applyReference(text: string) {
+    const result = reconcileRouteTotals(dataset.rows, parseCsv(text));
+    setDataset({ ...dataset, reconciliation: result });
+    setSelectedOverrun(undefined);
+    setError("");
+  }
+
+  function removeReference() {
+    request.current++;
+    setDataset({ ...dataset, reconciliation: null });
+    setSelectedOverrun(undefined);
+    setError("");
+  }
+
+  async function importCsv(event: ChangeEvent<HTMLInputElement>, apply: (text: string, name: string) => void) {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = "";
+    if (!file) return;
+    const latest = ++request.current;
+    try {
+      if (file.size > 500_000) throw Error("檔案上限為 500 KB");
+      const text = await file.text();
+      if (latest === request.current) apply(text, file.name);
+    } catch (err) {
+      if (latest === request.current) setError(err instanceof Error ? err.message : "檔案讀取失敗");
+    }
+  }
+
   function inspectOverrun(start?: string) {
     setSelectedOverrun(start);
     routeTitle.current?.focus();
   }
 
   function downloadReport() {
-    const json = serializeReport({ endDate: reportDate, days, targetBps: target, burnThreshold, comparison, overruns, burn, routeBudget, routeOverrun });
+    const json = serializeReport({ endDate: reportDate, days, targetBps: target, burnThreshold, comparison, overruns, burn,
+      routeBudget, routeReconciliation, routeOverrun });
     const url = URL.createObjectURL(new Blob([json], { type: "application/json" }));
     const link = document.createElement("a");
     link.href = url;
@@ -216,6 +262,7 @@ function Dashboard() {
       {routeBudget && <RouteBudget analysis={routeOverrun?.analysis ?? routeBudget}
         coverage={focusedPeriod?.days ?? report.coverage} days={focusedPeriod?.days ?? days}
         period={routeOverrun} titleRef={routeTitle} onReset={() => inspectOverrun()} />}
+      {routeReconciliation && <RouteReconciliation days={routeReconciliation} />}
       <PeriodComparison comparison={comparison} />
       <section className="imports">
         <div>
@@ -232,6 +279,11 @@ function Dashboard() {
               showDataset(routeSample, "結帳服務 · 路由示範");
             }}>載入路由示範</button>
             <a href={routeSampleUrl} download="sample-routes.csv">下載路由 CSV</a>
+            <button type="button" onClick={() => {
+              request.current++;
+              showDataset(routeSample, "結帳服務 · 對帳示範", dailySample);
+            }}>載入對帳示範</button>
+            <a href={dailySampleUrl} download="sample-route-totals.csv">下載每日總數 CSV</a>
             <button type="button" onClick={downloadReport}>下載報表 JSON</button>
           </div>
         </div>
@@ -241,20 +293,15 @@ function Dashboard() {
             id={field}
             type="file"
             accept=".csv,text/csv"
-            onChange={async (e) => {
-              const file = e.target.files?.[0];
-              e.target.value = "";
-              if (!file) return;
-              const latest = ++request.current;
-              try {
-                if (file.size > 500_000) throw Error("檔案上限為 500 KB");
-                const text = await file.text();
-                if (latest === request.current) showDataset(text, file.name);
-              } catch (err) {
-                if (latest === request.current) setError(err instanceof Error ? err.message : "檔案讀取失敗");
-              }
-            }}
+            onChange={event => importCsv(event, showDataset)}
           />
+          {routes && <div className="route-reference">
+            <label htmlFor={referenceField}>選擇每日總數 CSV</label>
+            <input id={referenceField} type="file" accept=".csv,text/csv"
+              onChange={event => importCsv(event, applyReference)} />
+            <p>用同一服務的每日總數核對路由明細。</p>
+            {reconciliation && <button type="button" onClick={removeReference}>移除每日總數</button>}
+          </div>}
         </div>
       </section>
       {error && <p role="alert">{error}</p>}

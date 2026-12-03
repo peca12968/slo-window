@@ -17,7 +17,7 @@ export function RouteBudget({ analysis, coverage, days, period, titleRef, onRese
   titleRef?: Ref<HTMLHeadingElement>;
   onReset: () => void;
 }) {
-  const { routes, excessScaled, unusedScaled, netScaled } = analysis;
+  const { routes, unattributed, excessScaled, unusedScaled, netScaled } = analysis;
   return (
     <section id="route-budget" className="panel comparison route-budget" aria-labelledby="route-budget-title">
       <h2 id="route-budget-title" ref={titleRef} tabIndex={-1}>路由錯誤預算</h2>
@@ -38,9 +38,14 @@ export function RouteBudget({ analysis, coverage, days, period, titleRef, onRese
                 <td>{route.requests ? balance(route.excessScaled) : "零請求"}</td>
               </tr>
             ))}</tbody>
+            {unattributed && <tfoot><tr>
+              <th scope="row">未對到路由</th>
+              <td>{`${count.format(unattributed.errors)}／${count.format(unattributed.requests)}`}</td>
+              <td>{unattributed.requests ? balance(unattributed.excessScaled) : "零請求"}</td>
+            </tr></tfoot>}
           </table>
         </>
-      ) : <p>本期缺少路由觀測資料。</p>}
+      ) : <p>{unattributed ? "本期缺少每日總數。" : "本期缺少路由觀測資料。"}</p>}
     </section>
   );
 }

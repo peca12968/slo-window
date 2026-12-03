@@ -274,3 +274,53 @@ test("opens the exact overrun dates in the route table and hands off both scopes
   await expect(routes.getByRole("button", {name: "回到整期路由"})).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
 });
+
+test("reconciles incomplete route data against daily totals and preserves a verified import", async ({page}) => {
+  await page.setViewportSize({width:360,height:840});
+  await page.goto("/?mode=reconcile");
+  await page.getByLabel("觀測區間").selectOption("7");
+  await expect(page.getByLabel("截止日（UTC）")).toHaveValue("2026-05-08");
+  const routes = page.getByRole("region", {name:"路由錯誤預算"});
+  const unattributed = routes.getByRole("row").filter({hasText:"未對到路由"});
+  const reconciliation = page.getByRole("region",{name:"每日總數對帳"});
+  await expect(page.getByRole("region",{name:"區間指標"})).toContainText("共 25,600 筆請求");
+  await expect(reconciliation).toContainText("2/7 個觀測日有未對到路由的流量");
+  await reconciliation.getByText("查看每日對帳（失敗／請求）").click();
+  await expect(reconciliation.getByRole("row",{name:/2026-05-04/}).getByRole("cell")).toHaveText(["10／4,000","6／3,400","4／600"]);
+  await expect(reconciliation.getByRole("row",{name:/2026-05-08/}).getByRole("cell")).toHaveText(["1／1,000","無明細","1／1,000"]);
+  await expect(unattributed).toContainText("5／1,600");
+  await expect(routes.getByRole("status")).toContainText("淨超額 4.4 筆");
+
+  await page.getByRole("button",{name:"查這段路由 2026-05-04",exact:true}).click();
+  await expect(unattributed).toContainText("4／600");
+  await expect(unattributed).toContainText("超額 3.4 筆");
+  await expect(routes.getByRole("status")).toContainText("淨超額 6 筆");
+  const download = page.waitForEvent("download");
+  await page.getByRole("button",{name:"下載報表 JSON"}).click();
+  const json = JSON.parse(readFileSync((await (await download).path())!,"utf8"));
+  expect(json.routeBudget.netScaled).toBe("44000");
+  expect(json.routeOverrun.analysis.unattributed).toEqual({requests:600,errors:4,excessScaled:"34000"});
+  expect(json.routeReconciliation.at(-1)).toEqual({
+    total:{date:"2026-05-08",requests:1000,errors:1},matched:null,
+    remainder:{date:"2026-05-08",requests:1000,errors:1},
+  });
+
+  await page.getByLabel("選擇每日總數 CSV").setInputFiles({
+    name:"partial.csv",mimeType:"text/csv",buffer:Buffer.from("date,requests,errors\n2026-05-08,1000,1"),
+  });
+  await expect(page.getByRole("alert")).toHaveText("每日總數缺少路由日期 2026-05-01");
+  await expect(routes.getByRole("status")).toContainText("淨超額 6 筆");
+  await page.getByRole("button",{name:"移除每日總數"}).click();
+  await expect(reconciliation).toHaveCount(0);
+  await expect(unattributed).toHaveCount(0);
+  await expect(page.getByLabel("截止日（UTC）")).toHaveValue("2026-05-07");
+
+  await page.getByLabel("選擇每日總數 CSV").setInputFiles({
+    name:"reconciled.csv",mimeType:"text/csv",
+    buffer:readFileSync(new URL("../src/sample-route-totals.csv", import.meta.url)),
+  });
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(reconciliation).toContainText("2/7 個觀測日有未對到路由的流量");
+  await expect(routes.getByRole("status")).toContainText("淨超額 4.4 筆");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
+});
