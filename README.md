@@ -1,5 +1,7 @@
 # 服務觀測與執行可靠性
 
+> 這個模組現於 [ci-impact-planner 的 `modules/slo-window/`](https://github.com/peca12968/ci-impact-planner/tree/main/modules/slo-window) 維護。這裡保留原始版本、歷史與既有 CI 驗證連結。
+
 從瀏覽器、HTTP 日誌與追蹤定位異常，再驗證佇列、派工及快取行為。[工具入口與各模組的重跑方式](modules/README.md)。
 
 結帳服務某天的失敗率突然上升，整個觀測區間還符合承諾嗎？上傳每日請求數與失敗數，即可切換時間區間與服務等級目標（SLO），檢視請求加權可用率、剩餘錯誤預算及資料涵蓋率。所有計算在瀏覽器完成。
